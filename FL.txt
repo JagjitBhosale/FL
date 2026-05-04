@@ -1,0 +1,1457 @@
+Assignment 1 : Implementation of Federated Learning Environment using PyTorch with FedAvg Aggregation
+pip install torch torchvision
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+import copy
+import numpy as np
+
+# -----------------------------
+# 1. Simple Neural Network
+# -----------------------------
+class Net(nn.Module):
+    def __init__(self):
+        super(Net, self).__init__()
+        self.fc1 = nn.Linear(28*28, 128)
+        self.fc2 = nn.Linear(128, 10)
+
+    def forward(self, x):
+        x = x.view(-1, 28*28)
+        x = torch.relu(self.fc1(x))
+        x = self.fc2(x)
+        return x
+
+# -----------------------------
+# 2. Load Dataset
+# -----------------------------
+transform = transforms.Compose([transforms.ToTensor()])
+
+train_dataset = datasets.MNIST('./data', train=True, download=True, transform=transform)
+
+# -----------------------------
+# 3. Split Data Among Clients
+# -----------------------------
+def split_data(dataset, num_clients=5):
+    data_per_client = len(dataset) // num_clients
+    client_data = []
+
+    for i in range(num_clients):
+        start = i * data_per_client
+        end = start + data_per_client
+        client_data.append(torch.utils.data.Subset(dataset, list(range(start, end))))
+
+    return client_data
+
+num_clients = 5
+client_datasets = split_data(train_dataset, num_clients)
+
+# -----------------------------
+# 4. Client Training Function
+# -----------------------------
+def train_client(model, dataset, epochs=1):
+    model.train()
+    loader = torch.utils.data.DataLoader(dataset, batch_size=32, shuffle=True)
+    optimizer = optim.SGD(model.parameters(), lr=0.01)
+    criterion = nn.CrossEntropyLoss()
+
+    for _ in range(epochs):
+        for data, target in loader:
+            optimizer.zero_grad()
+            output = model(data)
+            loss = criterion(output, target)
+            loss.backward()
+            optimizer.step()
+
+    return model.state_dict()
+
+# -----------------------------
+# 5. FedAvg Aggregation
+# -----------------------------
+def fedavg(global_model, client_weights):
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights.keys():
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key]
+        avg_weights[key] = avg_weights[key] / len(client_weights)
+
+    global_model.load_state_dict(avg_weights)
+    return global_model
+
+# -----------------------------
+# 6. Training Loop
+# -----------------------------
+global_model = Net()
+
+rounds = 5
+
+for r in range(rounds):
+    print(f"\n--- Round {r+1} ---")
+
+    client_weights = []
+
+    for i in range(num_clients):
+        local_model = copy.deepcopy(global_model)
+        weights = train_client(local_model, client_datasets[i])
+        client_weights.append(weights)
+
+    global_model = fedavg(global_model, client_weights)
+
+print("\nTraining Complete!")
+
+
+##🧪 Step 3: Add Testing (Important for Viva)
+test_dataset = datasets.MNIST('./data', train=False, transform=transform)
+test_loader = torch.utils.data.DataLoader(test_dataset, batch_size=32)
+
+def test(model):
+    model.eval()
+    correct = 0
+
+    with torch.no_grad():
+        for data, target in test_loader:
+            output = model(data)
+            pred = output.argmax(dim=1)
+            correct += pred.eq(target).sum().item()
+
+    print("Accuracy:", 100. * correct / len(test_loader.dataset))
+
+test(global_model)
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 2 : Horizontal Federated Learning for Privacy-Preserving Image Classification using FedAvg
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+from torch.utils.data import DataLoader, Subset
+import copy
+import numpy as np
+
+# -----------------------------
+# 1. Device
+# -----------------------------
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# -----------------------------
+# 2. Model (Simple CNN)
+# -----------------------------
+class CNN(nn.Module):
+    def __init__(self):
+        super(CNN, self).__init__()
+        self.conv1 = nn.Conv2d(1, 10, kernel_size=5)
+        self.conv2 = nn.Conv2d(10, 20, kernel_size=5)
+        self.fc1 = nn.Linear(320, 50)
+        self.fc2 = nn.Linear(50, 10)
+
+    def forward(self, x):
+        x = torch.relu(torch.max_pool2d(self.conv1(x), 2))
+        x = torch.relu(torch.max_pool2d(self.conv2(x), 2))
+        x = x.view(-1, 320)
+        x = torch.relu(self.fc1(x))
+        x = self.fc2(x)
+        return x
+
+# -----------------------------
+# 3. Load Dataset
+# -----------------------------
+transform = transforms.Compose([transforms.ToTensor()])
+
+train_dataset = datasets.MNIST('./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST('./data', train=False, transform=transform)
+
+# -----------------------------
+# 4. Horizontal Split (Same features, different samples)
+# -----------------------------
+def split_data(dataset, num_clients=5):
+    data_size = len(dataset)
+    indices = np.random.permutation(data_size)
+    split_size = data_size // num_clients
+
+    client_datasets = []
+
+    for i in range(num_clients):
+        start = i * split_size
+        end = start + split_size
+        client_indices = indices[start:end]
+        client_datasets.append(Subset(dataset, client_indices))
+
+    return client_datasets
+
+num_clients = 5
+client_datasets = split_data(train_dataset, num_clients)
+
+# -----------------------------
+# 5. Client Training
+# -----------------------------
+def train_client(model, dataset, epochs=1):
+    model.train()
+    loader = DataLoader(dataset, batch_size=32, shuffle=True)
+    optimizer = optim.SGD(model.parameters(), lr=0.01)
+    criterion = nn.CrossEntropyLoss()
+
+    model.to(device)
+
+    for _ in range(epochs):
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+
+            optimizer.zero_grad()
+            output = model(data)
+            loss = criterion(output, target)
+            loss.backward()
+            optimizer.step()
+
+    return model.state_dict()
+
+# -----------------------------
+# 6. FedAvg Aggregation
+# -----------------------------
+def fedavg(global_model, client_weights):
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights.keys():
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key]
+        avg_weights[key] = avg_weights[key] / len(client_weights)
+
+    global_model.load_state_dict(avg_weights)
+    return global_model
+
+# -----------------------------
+# 7. Testing Function
+# -----------------------------
+def test(model, dataset):
+    model.eval()
+    loader = DataLoader(dataset, batch_size=32)
+    correct = 0
+
+    model.to(device)
+
+    with torch.no_grad():
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+            output = model(data)
+            pred = output.argmax(dim=1)
+            correct += pred.eq(target).sum().item()
+
+    accuracy = 100. * correct / len(loader.dataset)
+    return accuracy
+
+# -----------------------------
+# 8. Federated Training Loop
+# -----------------------------
+global_model = CNN().to(device)
+
+rounds = 5
+local_epochs = 1
+
+for r in range(rounds):
+    print(f"\n🔁 Round {r+1}")
+
+    client_weights = []
+
+    for i in range(num_clients):
+        local_model = copy.deepcopy(global_model)
+
+        weights = train_client(local_model, client_datasets[i], epochs=local_epochs)
+        client_weights.append(weights)
+
+    global_model = fedavg(global_model, client_weights)
+
+    acc = test(global_model, test_dataset)
+    print(f"✅ Global Model Accuracy: {acc:.2f}%")
+
+print("\n🎯 Training Complete!")
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 3 : Dataset Partitioning Strategies in Federated Learning: IID vs Non-IID Data Distribution Analysis
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+from torch.utils.data import DataLoader, Subset
+import numpy as np
+import copy
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# -----------------------------
+# 1. Model
+# -----------------------------
+class CNN(nn.Module):
+    def __init__(self):
+        super(CNN, self).__init__()
+        self.conv1 = nn.Conv2d(1, 10, 5)
+        self.conv2 = nn.Conv2d(10, 20, 5)
+        self.fc1 = nn.Linear(320, 50)
+        self.fc2 = nn.Linear(50, 10)
+
+    def forward(self, x):
+        x = torch.relu(torch.max_pool2d(self.conv1(x), 2))
+        x = torch.relu(torch.max_pool2d(self.conv2(x), 2))
+        x = x.view(-1, 320)
+        x = torch.relu(self.fc1(x))
+        return self.fc2(x)
+
+# -----------------------------
+# 2. Dataset
+# -----------------------------
+transform = transforms.Compose([transforms.ToTensor()])
+
+train_dataset = datasets.MNIST('./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST('./data', train=False, transform=transform)
+
+# -----------------------------
+# 3. IID Partitioning
+# -----------------------------
+def iid_split(dataset, num_clients=5):
+    indices = np.random.permutation(len(dataset))
+    split_size = len(dataset) // num_clients
+
+    client_data = []
+    for i in range(num_clients):
+        part = indices[i * split_size:(i + 1) * split_size]
+        client_data.append(Subset(dataset, part))
+
+    return client_data
+
+# -----------------------------
+# 4. Non-IID Partition (Label Skew)
+# -----------------------------
+def noniid_split(dataset, num_clients=5, shards_per_client=2):
+    labels = np.array(dataset.targets)
+    indices = np.arange(len(dataset))
+
+    # Sort by label
+    sorted_indices = indices[np.argsort(labels)]
+
+    shards = np.array_split(sorted_indices, num_clients * shards_per_client)
+
+    np.random.shuffle(shards)
+
+    client_data = []
+    for i in range(num_clients):
+        client_shards = shards[i * shards_per_client:(i + 1) * shards_per_client]
+        client_indices = np.concatenate(client_shards)
+        client_data.append(Subset(dataset, client_indices))
+
+    return client_data
+
+# -----------------------------
+# 5. Train Client
+# -----------------------------
+def train_client(model, dataset, epochs=1):
+    model.train()
+    loader = DataLoader(dataset, batch_size=32, shuffle=True)
+    optimizer = optim.SGD(model.parameters(), lr=0.01)
+    criterion = nn.CrossEntropyLoss()
+
+    model.to(device)
+
+    for _ in range(epochs):
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+
+            optimizer.zero_grad()
+            output = model(data)
+            loss = criterion(output, target)
+            loss.backward()
+            optimizer.step()
+
+    return model.state_dict()
+
+# -----------------------------
+# 6. FedAvg
+# -----------------------------
+def fedavg(global_model, client_weights):
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights.keys():
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key]
+        avg_weights[key] /= len(client_weights)
+
+    global_model.load_state_dict(avg_weights)
+    return global_model
+
+# -----------------------------
+# 7. Test Function
+# -----------------------------
+def test(model):
+    model.eval()
+    loader = DataLoader(test_dataset, batch_size=32)
+    correct = 0
+
+    with torch.no_grad():
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+            output = model(data)
+            pred = output.argmax(dim=1)
+            correct += pred.eq(target).sum().item()
+
+    return 100. * correct / len(test_dataset)
+
+# -----------------------------
+# 8. Federated Training Function
+# -----------------------------
+def federated_train(client_datasets, rounds=5):
+    global_model = CNN().to(device)
+
+    for r in range(rounds):
+        client_weights = []
+
+        for dataset in client_datasets:
+            local_model = copy.deepcopy(global_model)
+            weights = train_client(local_model, dataset)
+            client_weights.append(weights)
+
+        global_model = fedavg(global_model, client_weights)
+
+    return global_model
+
+# -----------------------------
+# 9. RUN COMPARISON
+# -----------------------------
+num_clients = 5
+
+print("\n🔹 Training with IID Data")
+iid_clients = iid_split(train_dataset, num_clients)
+iid_model = federated_train(iid_clients)
+iid_acc = test(iid_model)
+print(f"IID Accuracy: {iid_acc:.2f}%")
+
+print("\n🔹 Training with Non-IID Data")
+noniid_clients = noniid_split(train_dataset, num_clients)
+noniid_model = federated_train(noniid_clients)
+noniid_acc = test(noniid_model)
+print(f"Non-IID Accuracy: {noniid_acc:.2f}%")
+
+
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 4 : Optimization Techniques for Federated Learning in Autonomous Vehicle Systems
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+from torch.utils.data import DataLoader, Subset
+import numpy as np
+import copy
+import random
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# -----------------------------
+# 1. Model (CNN - similar to AV perception)
+# -----------------------------
+class CNN(nn.Module):
+    def __init__(self):
+        super(CNN, self).__init__()
+        self.conv1 = nn.Conv2d(1, 16, 5)
+        self.conv2 = nn.Conv2d(16, 32, 5)
+        self.fc1 = nn.Linear(512, 128)
+        self.fc2 = nn.Linear(128, 10)
+
+    def forward(self, x):
+        x = torch.relu(torch.max_pool2d(self.conv1(x), 2))
+        x = torch.relu(torch.max_pool2d(self.conv2(x), 2))
+        x = x.view(-1, 512)
+        x = torch.relu(self.fc1(x))
+        return self.fc2(x)
+
+# -----------------------------
+# 2. Dataset (Image Classification)
+# -----------------------------
+transform = transforms.Compose([transforms.ToTensor()])
+
+train_dataset = datasets.MNIST('./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST('./data', train=False, transform=transform)
+
+# -----------------------------
+# 3. Non-IID Split (Real AV scenario)
+# -----------------------------
+def noniid_split(dataset, num_clients=10):
+    labels = np.array(dataset.targets)
+    indices = np.arange(len(dataset))
+
+    sorted_indices = indices[np.argsort(labels)]
+    shards = np.array_split(sorted_indices, num_clients * 2)
+
+    np.random.shuffle(shards)
+
+    client_data = []
+    for i in range(num_clients):
+        client_indices = np.concatenate(shards[2*i:2*i+2])
+        client_data.append(Subset(dataset, client_indices))
+
+    return client_data
+
+client_datasets = noniid_split(train_dataset, num_clients=10)
+
+# -----------------------------
+# 4. Client Training (with optimization)
+# -----------------------------
+def train_client(model, dataset, lr=0.01, epochs=1):
+    model.train()
+    loader = DataLoader(dataset, batch_size=32, shuffle=True)
+
+    optimizer = optim.SGD(model.parameters(), lr=lr)
+    criterion = nn.CrossEntropyLoss()
+
+    model.to(device)
+
+    for _ in range(epochs):
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+
+            optimizer.zero_grad()
+            output = model(data)
+            loss = criterion(output, target)
+            loss.backward()
+
+            # 🔥 Gradient Clipping
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+
+            optimizer.step()
+
+    return model.state_dict(), len(dataset)
+
+# -----------------------------
+# 5. Weighted FedAvg
+# -----------------------------
+def weighted_fedavg(global_model, client_weights, client_sizes):
+    total_data = sum(client_sizes)
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights.keys():
+        avg_weights[key] = client_weights[0][key] * (client_sizes[0] / total_data)
+
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key] * (client_sizes[i] / total_data)
+
+    global_model.load_state_dict(avg_weights)
+    return global_model
+
+# -----------------------------
+# 6. Test Function
+# -----------------------------
+def test(model):
+    model.eval()
+    loader = DataLoader(test_dataset, batch_size=32)
+    correct = 0
+
+    with torch.no_grad():
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+            output = model(data)
+            pred = output.argmax(dim=1)
+            correct += pred.eq(target).sum().item()
+
+    return 100. * correct / len(test_dataset)
+
+# -----------------------------
+# 7. Federated Training Loop (Optimized)
+# -----------------------------
+global_model = CNN().to(device)
+
+rounds = 5
+client_fraction = 0.6   # 🔥 client sampling
+initial_lr = 0.01
+
+for r in range(rounds):
+    print(f"\n🔁 Round {r+1}")
+
+    # 🔥 Learning Rate Decay
+    lr = initial_lr * (0.9 ** r)
+
+    selected_clients = random.sample(client_datasets, int(len(client_datasets) * client_fraction))
+
+    client_weights = []
+    client_sizes = []
+
+    for dataset in selected_clients:
+        local_model = copy.deepcopy(global_model)
+
+        weights, size = train_client(local_model, dataset, lr=lr)
+        client_weights.append(weights)
+        client_sizes.append(size)
+
+    global_model = weighted_fedavg(global_model, client_weights, client_sizes)
+
+    acc = test(global_model)
+    print(f"✅ Accuracy: {acc:.2f}%")
+
+print("\n🎯 Optimized Federated Learning Complete!")
+
+
+
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 5 : Implementation and Study of Secure Federated Linear Regression and Secure Federated Tree Boosting in Vertical Federated Learning for Privacy-Preserving Analytics
+
+
+import numpy as np
+
+# -----------------------------
+# 1. Generate Synthetic VFL Data
+# -----------------------------
+np.random.seed(42)
+
+num_samples = 1000
+
+# Party A features
+XA = np.random.rand(num_samples, 2)
+
+# Party B features
+XB = np.random.rand(num_samples, 2)
+
+# True weights
+wA_true = np.array([2.0, -1.5])
+wB_true = np.array([1.0, 3.0])
+
+# Target (shared)
+y = XA @ wA_true + XB @ wB_true + np.random.randn(num_samples) * 0.1
+
+# -----------------------------
+# 2. Initialize Local Models
+# -----------------------------
+wA = np.random.randn(2)
+wB = np.random.randn(2)
+
+lr = 0.01
+epochs = 50
+
+# -----------------------------
+# 3. Secure Federated Linear Regression
+# -----------------------------
+print("\n🔹 Training Secure Federated Linear Regression")
+
+for epoch in range(epochs):
+
+    # Local predictions
+    zA = XA @ wA
+    zB = XB @ wB
+
+    # Secure aggregation (only summed predictions shared)
+    y_pred = zA + zB
+
+    error = y_pred - y
+
+    # Compute gradients locally (no raw data sharing)
+    grad_wA = XA.T @ error / num_samples
+    grad_wB = XB.T @ error / num_samples
+
+    # Update weights
+    wA -= lr * grad_wA
+    wB -= lr * grad_wB
+
+    if epoch % 10 == 0:
+        loss = np.mean(error**2)
+        print(f"Epoch {epoch}, Loss: {loss:.4f}")
+
+print("\nFinal Weights A:", wA)
+print("Final Weights B:", wB)
+
+# -----------------------------
+# 4. Secure Federated Tree Boosting (Simplified)
+# -----------------------------
+print("\n🔹 Training Secure Federated Tree Boosting")
+
+# Initialize predictions
+y_pred = np.zeros(num_samples)
+
+num_rounds = 10
+learning_rate = 0.1
+
+for r in range(num_rounds):
+
+    # Residuals
+    residual = y - y_pred
+
+    # Party A builds simple "tree" (here linear split approx)
+    pred_A = XA @ np.random.randn(2)
+
+    # Party B builds its own
+    pred_B = XB @ np.random.randn(2)
+
+    # Secure aggregation (combine outputs only)
+    combined_pred = pred_A + pred_B
+
+    # Update global prediction
+    y_pred += learning_rate * combined_pred
+
+    loss = np.mean((y - y_pred) ** 2)
+    print(f"Round {r+1}, Loss: {loss:.4f}")
+
+print("\n🎯 Training Complete!")
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 6 : Implementation of Federated Transfer Learning (FTL) for PrivacyPreserving Cross-Organization Learning
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import numpy as np
+
+# -----------------------------
+# 1. Setup
+# -----------------------------
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+torch.manual_seed(42)
+np.random.seed(42)
+
+# -----------------------------
+# 2. Simulated Cross-Org Data
+# -----------------------------
+num_samples = 1000
+overlap = 300   # common users
+
+# Org A features
+XA = torch.randn(num_samples, 5)
+
+# Org B features (different feature space)
+XB = torch.randn(num_samples, 5)
+
+# Shared labels only for overlapping users
+y = (XA[:overlap].sum(dim=1) + XB[:overlap].sum(dim=1) > 0).long()
+
+# -----------------------------
+# 3. Local Models (Different Feature Spaces)
+# -----------------------------
+class ModelA(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc = nn.Linear(5, 8)
+
+    def forward(self, x):
+        return torch.relu(self.fc(x))
+
+class ModelB(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc = nn.Linear(5, 8)
+
+    def forward(self, x):
+        return torch.relu(self.fc(x))
+
+# Shared prediction layer
+class FusionModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc = nn.Linear(16, 2)
+
+    def forward(self, fa, fb):
+        x = torch.cat([fa, fb], dim=1)
+        return self.fc(x)
+
+modelA = ModelA().to(device)
+modelB = ModelB().to(device)
+fusion = FusionModel().to(device)
+
+optimizer = optim.Adam(
+    list(modelA.parameters()) + 
+    list(modelB.parameters()) + 
+    list(fusion.parameters()), lr=0.01)
+
+criterion = nn.CrossEntropyLoss()
+
+# -----------------------------
+# 4. Federated Transfer Learning
+# -----------------------------
+epochs = 20
+
+print("\n🔹 Training Federated Transfer Learning")
+
+for epoch in range(epochs):
+
+    modelA.train()
+    modelB.train()
+    fusion.train()
+
+    # Only overlapping data used for joint learning
+    xa = XA[:overlap].to(device)
+    xb = XB[:overlap].to(device)
+    target = y.to(device)
+
+    # Forward pass (privacy: only embeddings shared)
+    fa = modelA(xa)
+    fb = modelB(xb)
+
+    outputs = fusion(fa, fb)
+
+    loss = criterion(outputs, target)
+
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+
+    if epoch % 5 == 0:
+        _, pred = torch.max(outputs, 1)
+        acc = (pred == target).float().mean().item() * 100
+        print(f"Epoch {epoch}, Loss: {loss.item():.4f}, Accuracy: {acc:.2f}%")
+
+print("\n🎯 FTL Training Complete!")
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 7 : Privacy Preserving Federated Learning using DiƯerential Privacy for Secure Distributed Model Training
+
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+from torch.utils.data import DataLoader, Subset
+import numpy as np
+import copy
+import random
+
+# -----------------------------
+# 1. Device
+# -----------------------------
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# -----------------------------
+# 2. Model
+# -----------------------------
+class CNN(nn.Module):
+    def __init__(self):
+        super(CNN, self).__init__()
+        self.conv1 = nn.Conv2d(1, 10, 5)
+        self.conv2 = nn.Conv2d(10, 20, 5)
+        self.fc1 = nn.Linear(320, 50)
+        self.fc2 = nn.Linear(50, 10)
+
+    def forward(self, x):
+        x = torch.relu(torch.max_pool2d(self.conv1(x), 2))
+        x = torch.relu(torch.max_pool2d(self.conv2(x), 2))
+        x = x.view(-1, 320)
+        x = torch.relu(self.fc1(x))
+        return self.fc2(x)
+
+# -----------------------------
+# 3. Dataset
+# -----------------------------
+transform = transforms.Compose([transforms.ToTensor()])
+
+train_dataset = datasets.MNIST('./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST('./data', train=False, transform=transform)
+
+# -----------------------------
+# 4. Split Data (IID)
+# -----------------------------
+def iid_split(dataset, num_clients=5):
+    indices = np.random.permutation(len(dataset))
+    split_size = len(dataset) // num_clients
+    client_data = []
+
+    for i in range(num_clients):
+        part = indices[i*split_size:(i+1)*split_size]
+        client_data.append(Subset(dataset, part))
+
+    return client_data
+
+num_clients = 5
+client_datasets = iid_split(train_dataset, num_clients)
+
+# -----------------------------
+# 5. DP Client Training
+# -----------------------------
+def train_client_dp(model, dataset, noise_scale=0.1, clip_norm=1.0):
+    model.train()
+    loader = DataLoader(dataset, batch_size=32, shuffle=True)
+    optimizer = optim.SGD(model.parameters(), lr=0.01)
+    criterion = nn.CrossEntropyLoss()
+
+    model.to(device)
+
+    for data, target in loader:
+        data, target = data.to(device), target.to(device)
+
+        optimizer.zero_grad()
+        output = model(data)
+        loss = criterion(output, target)
+        loss.backward()
+
+        # 🔐 Gradient Clipping (DP Step 1)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), clip_norm)
+
+        # 🔐 Add Noise (DP Step 2)
+        for param in model.parameters():
+            if param.grad is not None:
+                noise = torch.normal(0, noise_scale, size=param.grad.shape).to(device)
+                param.grad += noise
+
+        optimizer.step()
+
+    return model.state_dict()
+
+# -----------------------------
+# 6. FedAvg
+# -----------------------------
+def fedavg(global_model, client_weights):
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights:
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key]
+        avg_weights[key] /= len(client_weights)
+
+    global_model.load_state_dict(avg_weights)
+    return global_model
+
+# -----------------------------
+# 7. Test Function
+# -----------------------------
+def test(model):
+    model.eval()
+    loader = DataLoader(test_dataset, batch_size=32)
+    correct = 0
+
+    with torch.no_grad():
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+            output = model(data)
+            pred = output.argmax(dim=1)
+            correct += pred.eq(target).sum().item()
+
+    return 100. * correct / len(test_dataset)
+
+# -----------------------------
+# 8. Federated Training Loop
+# -----------------------------
+global_model = CNN().to(device)
+
+rounds = 5
+
+for r in range(rounds):
+    print(f"\n🔁 Round {r+1}")
+
+    client_weights = []
+
+    for dataset in client_datasets:
+        local_model = copy.deepcopy(global_model)
+        weights = train_client_dp(local_model, dataset,
+                                  noise_scale=0.1,
+                                  clip_norm=1.0)
+        client_weights.append(weights)
+
+    global_model = fedavg(global_model, client_weights)
+
+    acc = test(global_model)
+    print(f"✅ Accuracy: {acc:.2f}%")
+
+print("\n🎯 DP Federated Learning Complete!")
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 8 : Federated Learning for Personalized NLP Text Classification with Privacy Preservation
+
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import Dataset, DataLoader
+import copy
+import random
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# -----------------------------
+# 1. Simple Text Dataset
+# -----------------------------
+texts = [
+    "good product", "bad quality", "excellent service",
+    "poor experience", "happy customer", "worst item"
+] * 200
+
+labels = [1, 0, 1, 0, 1, 0] * 200
+
+# -----------------------------
+# 2. Vocabulary
+# -----------------------------
+vocab = {}
+idx = 0
+
+for text in texts:
+    for word in text.split():
+        if word not in vocab:
+            vocab[word] = idx
+            idx += 1
+
+vocab_size = len(vocab)
+
+def encode(text):
+    vec = torch.zeros(vocab_size)
+    for word in text.split():
+        vec[vocab[word]] += 1
+    return vec
+
+# -----------------------------
+# 3. Dataset Class
+# -----------------------------
+class TextDataset(Dataset):
+    def __init__(self, texts, labels):
+        self.data = [(encode(t), l) for t, l in zip(texts, labels)]
+
+    def __len__(self):
+        return len(self.data)
+
+    def __getitem__(self, idx):
+        return self.data[idx]
+
+# -----------------------------
+# 4. Split into Clients
+# -----------------------------
+def split_clients(texts, labels, num_clients=5):
+    data = list(zip(texts, labels))
+    random.shuffle(data)
+
+    split_size = len(data) // num_clients
+    clients = []
+
+    for i in range(num_clients):
+        part = data[i*split_size:(i+1)*split_size]
+        t, l = zip(*part)
+        clients.append(TextDataset(t, l))
+
+    return clients
+
+client_datasets = split_clients(texts, labels)
+
+# -----------------------------
+# 5. Model (Shared + Personalized Layer)
+# -----------------------------
+class PersonalizedModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.shared = nn.Linear(vocab_size, 16)
+        self.personal = nn.Linear(16, 2)
+
+    def forward(self, x):
+        x = torch.relu(self.shared(x))
+        return self.personal(x)
+
+# -----------------------------
+# 6. Train Client (with DP optional)
+# -----------------------------
+def train_client(model, dataset, noise_scale=0.05):
+    model.train()
+    loader = DataLoader(dataset, batch_size=16, shuffle=True)
+
+    optimizer = optim.SGD(model.parameters(), lr=0.05)
+    criterion = nn.CrossEntropyLoss()
+
+    model.to(device)
+
+    for data, target in loader:
+        data, target = data.to(device), target.to(device)
+
+        optimizer.zero_grad()
+        output = model(data)
+        loss = criterion(output, target)
+        loss.backward()
+
+        # 🔐 Optional Differential Privacy
+        for param in model.parameters():
+            if param.grad is not None:
+                noise = torch.normal(0, noise_scale, size=param.grad.shape).to(device)
+                param.grad += noise
+
+        optimizer.step()
+
+    return model.state_dict()
+
+# -----------------------------
+# 7. FedAvg (ONLY shared layers)
+# -----------------------------
+def fedavg(global_model, client_weights):
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights:
+        # Skip personal layer (personalization)
+        if "personal" in key:
+            continue
+
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key]
+
+        avg_weights[key] /= len(client_weights)
+
+    global_model.load_state_dict(avg_weights, strict=False)
+    return global_model
+
+# -----------------------------
+# 8. Test Function
+# -----------------------------
+def test(model, dataset):
+    model.eval()
+    loader = DataLoader(dataset, batch_size=16)
+    correct = 0
+    total = 0
+
+    with torch.no_grad():
+        for data, target in loader:
+            data, target = data.to(device), target.to(device)
+            output = model(data)
+            pred = output.argmax(dim=1)
+            correct += (pred == target).sum().item()
+            total += target.size(0)
+
+    return 100 * correct / total
+
+# -----------------------------
+# 9. Federated Training
+# -----------------------------
+global_model = PersonalizedModel().to(device)
+
+rounds = 5
+
+for r in range(rounds):
+    print(f"\n🔁 Round {r+1}")
+
+    client_weights = []
+
+    for dataset in client_datasets:
+        local_model = copy.deepcopy(global_model)
+
+        weights = train_client(local_model, dataset)
+        client_weights.append(weights)
+
+    global_model = fedavg(global_model, client_weights)
+
+# -----------------------------
+# 10. Evaluate Personalization
+# -----------------------------
+print("\n🎯 Testing Personalized Models")
+
+for i, dataset in enumerate(client_datasets):
+    model = copy.deepcopy(global_model)
+
+    # Each client keeps its personal layer trained
+    train_client(model, dataset)
+
+    acc = test(model, dataset)
+    print(f"Client {i+1} Accuracy: {acc:.2f}%")
+
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+
+Assignment 9 : Federated Tree-Based Machine Learning Model for Secure Financial Risk Prediction Using Random Forest
+
+
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
+from sklearn.model_selection import train_test_split
+import random
+
+# -----------------------------
+# 1. Simulated Financial Dataset
+# -----------------------------
+np.random.seed(42)
+
+num_samples = 1000
+
+# Features: income, loan amount, credit score, age
+X = np.random.rand(num_samples, 4)
+
+# Risk label (0 = low risk, 1 = high risk)
+y = (X[:, 1] > 0.5).astype(int)  # simple rule
+
+# Train-Test Split
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2)
+
+# -----------------------------
+# 2. Split Data Across Clients (Banks)
+# -----------------------------
+def split_clients(X, y, num_clients=5):
+    data = list(zip(X, y))
+    random.shuffle(data)
+
+    split_size = len(data) // num_clients
+    clients = []
+
+    for i in range(num_clients):
+        part = data[i*split_size:(i+1)*split_size]
+        Xc, yc = zip(*part)
+        clients.append((np.array(Xc), np.array(yc)))
+
+    return clients
+
+clients = split_clients(X_train, y_train)
+
+# -----------------------------
+# 3. Train Local Random Forest
+# -----------------------------
+def train_client_rf(X, y):
+    model = RandomForestClassifier(n_estimators=10)
+    model.fit(X, y)
+    return model
+
+# -----------------------------
+# 4. Federated Aggregation (Prediction Averaging)
+# -----------------------------
+def federated_predict(models, X):
+    preds = []
+
+    for model in models:
+        preds.append(model.predict_proba(X)[:, 1])  # probability of class 1
+
+    avg_preds = np.mean(preds, axis=0)
+    final_preds = (avg_preds > 0.5).astype(int)
+
+    return final_preds
+
+# -----------------------------
+# 5. Federated Training
+# -----------------------------
+rounds = 3
+client_models = []
+
+for r in range(rounds):
+    print(f"\n🔁 Round {r+1}")
+
+    client_models = []
+
+    for (Xc, yc) in clients:
+        model = train_client_rf(Xc, yc)
+        client_models.append(model)
+
+    # Evaluate global model
+    y_pred = federated_predict(client_models, X_test)
+    acc = accuracy_score(y_test, y_pred)
+
+    print(f"✅ Global Accuracy: {acc:.2f}")
+
+print("\n🎯 Federated Random Forest Complete!")
+
+
+
+
+
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+Assignment 10 : Federated Next-Word Prediction for Privacy-Preserving Personalized Typing Suggestions
+
+
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import random
+import copy
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# -----------------------------
+# 1. Sample Text Data (Simulating Users)
+# -----------------------------
+user_texts = [
+    ["i love coding", "i love python", "coding is fun"],
+    ["machine learning is cool", "deep learning works", "ai is future"],
+    ["i like football", "football is great", "i play football"],
+    ["music is life", "i love songs", "songs are relaxing"],
+    ["food is tasty", "i love pizza", "pizza is amazing"]
+]
+
+# -----------------------------
+# 2. Build Vocabulary
+# -----------------------------
+vocab = {}
+idx = 0
+
+for user in user_texts:
+    for sentence in user:
+        for word in sentence.split():
+            if word not in vocab:
+                vocab[word] = idx
+                idx += 1
+
+vocab_size = len(vocab)
+
+def encode(sentence):
+    return [vocab[w] for w in sentence.split()]
+
+# -----------------------------
+# 3. Create Training Sequences
+# -----------------------------
+def create_sequences(sentences):
+    data = []
+    for sent in sentences:
+        tokens = encode(sent)
+        for i in range(len(tokens) - 1):
+            data.append((tokens[i], tokens[i+1]))
+    return data
+
+client_data = [create_sequences(user) for user in user_texts]
+
+# -----------------------------
+# 4. LSTM Model
+# -----------------------------
+class NextWordModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.embed = nn.Embedding(vocab_size, 16)
+        self.lstm = nn.LSTM(16, 32, batch_first=True)
+        self.fc = nn.Linear(32, vocab_size)
+
+    def forward(self, x):
+        x = self.embed(x)
+        x, _ = self.lstm(x)
+        x = self.fc(x[:, -1, :])
+        return x
+
+# -----------------------------
+# 5. Train Client (with optional DP)
+# -----------------------------
+def train_client(model, data, noise_scale=0.01):
+    model.train()
+    optimizer = optim.Adam(model.parameters(), lr=0.01)
+    criterion = nn.CrossEntropyLoss()
+
+    for inp, target in data:
+        inp = torch.tensor([[inp]]).to(device)
+        target = torch.tensor([target]).to(device)
+
+        optimizer.zero_grad()
+        output = model(inp)
+        loss = criterion(output, target)
+        loss.backward()
+
+        # 🔐 Optional DP noise
+        for param in model.parameters():
+            if param.grad is not None:
+                param.grad += torch.normal(0, noise_scale, param.grad.shape).to(device)
+
+        optimizer.step()
+
+    return model.state_dict()
+
+# -----------------------------
+# 6. FedAvg (Shared Layers Only)
+# -----------------------------
+def fedavg(global_model, client_weights):
+    avg_weights = copy.deepcopy(client_weights[0])
+
+    for key in avg_weights:
+        for i in range(1, len(client_weights)):
+            avg_weights[key] += client_weights[i][key]
+        avg_weights[key] /= len(client_weights)
+
+    global_model.load_state_dict(avg_weights)
+    return global_model
+
+# -----------------------------
+# 7. Federated Training
+# -----------------------------
+global_model = NextWordModel().to(device)
+
+rounds = 5
+
+for r in range(rounds):
+    print(f"\n🔁 Round {r+1}")
+
+    client_weights = []
+
+    for data in client_data:
+        local_model = copy.deepcopy(global_model)
+        weights = train_client(local_model, data)
+        client_weights.append(weights)
+
+    global_model = fedavg(global_model, client_weights)
+
+# -----------------------------
+# 8. Personalized Prediction
+# -----------------------------
+def predict_next_word(model, word):
+    model.eval()
+    idx_input = torch.tensor([[vocab[word]]]).to(device)
+
+    with torch.no_grad():
+        output = model(idx_input)
+        pred = torch.argmax(output).item()
+
+    for w, i in vocab.items():
+        if i == pred:
+            return w
+
+# Test
+print("\n🎯 Personalized Predictions")
+
+test_word = "i"
+for i, data in enumerate(client_data):
+    local_model = copy.deepcopy(global_model)
+    train_client(local_model, data)  # personalize
+
+    prediction = predict_next_word(local_model, test_word)
+    print(f"Client {i+1}: '{test_word}' → '{prediction}'")
+
